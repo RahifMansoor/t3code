@@ -2392,6 +2392,11 @@ function ComposerPromptEditorTiptapInner(
     const previousDraftKey = appliedDraftKeyRef.current;
     const draftChanged = previousDraftKey !== draftKey;
     if (draftChanged) for (const finish of compositionWaits.current) finish();
+    if (draftChanged && editor.view.composing) {
+      // The input method would otherwise commit the previous draft's open word into this one.
+      editor.view.dom.blur();
+      editor.view.focus();
+    }
     appliedDraftKeyRef.current = draftKey;
     const initialSelection = !hasAppliedControlledSelectionRef.current || draftChanged;
     hasAppliedControlledSelectionRef.current = true;
