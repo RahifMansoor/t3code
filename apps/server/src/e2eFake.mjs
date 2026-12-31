@@ -1,0 +1,14 @@
+// e2eFake.mjs <port file> <log>: stand-in for the Bitbucket API, 7 repositories with 20 open pull requests. /ctl?repo=docs&status=502[&times=n] makes one fail
+import http from "node:http"; import fs from "node:fs";
+const [, , portFile, logFile] = process.argv, sizes = { web: 5, api: 5, docs: 4, cli: 3, infra: 1, site: 1, ops: 1 }, rows = {}; let slot = 0; const bad = {};
+for (let i = 0; i < 5; i++) for (const [n, c] of Object.entries(sizes)) if (i < c) (rows[n] ??= []).push({ id: i + 1, title: `Change ${i + 1} in ${n}`, description: "", state: "OPEN", author: { uuid: "{a}", nickname: "sam", display_name: "Sam" }, created_on: "2026-12-01T00:00:00.000000+00:00", updated_on: `2026-12-01T10:${String(59 - slot++).padStart(2, "0")}:00.000000+00:00`, source: { branch: { name: `feat/${i + 1}` }, commit: { hash: "a".repeat(12) }, repository: { full_name: `acme/${n}` } }, destination: { branch: { name: "main" }, repository: { full_name: `acme/${n}` } }, reviewers: [], participants: [], links: { html: { href: `https://bitbucket.org/acme/${n}/pull-requests/${i + 1}` } } });
+http.createServer((q, r) => { const u = new URL(q.url, "http://x"), p = u.pathname.replace(/^\/2\.0/, ""), s = u.searchParams, J = (c, o) => { r.writeHead(c, { "content-type": "application/json" }); r.end(JSON.stringify(o)); };
+  if (p === "/ctl") { for (const n of (s.get("repo") ?? "").split(",")) if (Number(s.get("status"))) bad[n] = Number(s.get("status")); else delete bad[n]; return J(200, bad); }
+  const m = /^\/repositories\/acme\/([a-z]+)(\/pullrequests)?\/?$/.exec(p), log = (c) => fs.appendFileSync(logFile, JSON.stringify({ p, c, q: s.get("q") }) + "\n");
+  if (p === "/user") { log(200); return J(200, { type: "user", uuid: "{me}", username: "tester", nickname: "tester", display_name: "Tester", account_id: "1" }); }
+  if (!m || !rows[m[1]]) { log(404); return J(404, { type: "error", error: { message: "not here" } }); }
+  if (bad[m[1]]) { log(bad[m[1]]); return J(bad[m[1]], { type: "error", error: { message: "stand-in failure" } }); }
+  if (!m[2]) { log(200); return J(200, { full_name: `acme/${m[1]}`, mainbranch: { name: "main" }, links: { html: { href: `https://bitbucket.org/acme/${m[1]}` }, clone: [] } }); }
+  const f = s.get("q") ?? "", [, op, at] = /updated_on (<=?) (\S+)/.exec(f) ?? [], not = new Set([...f.matchAll(/id != (\d+)/g)].map((x) => +x[1])), t = Date.parse(at), all = rows[m[1]].filter((x) => (!at || (op === "<" ? Date.parse(x.updated_on) < t : Date.parse(x.updated_on) <= t)) && !not.has(x.id)), len = +(s.get("pagelen") ?? 10), pg = +(s.get("page") ?? 1);
+  log(200); const next = new URL(u); next.host = q.headers.host; next.searchParams.set("page", String(pg + 1)); J(200, { values: all.slice((pg - 1) * len, pg * len), size: all.length, ...(pg * len < all.length ? { next: next.href } : {}) });
+}).listen(0, "127.0.0.1", function () { fs.writeFileSync(portFile, String(this.address().port)); });
